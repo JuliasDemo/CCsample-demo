@@ -128,7 +128,7 @@ jobs:
                  + "\nIaC diff: " + $compare
                  + "\nCloud target: " + $provider + " / project " + $project + " / resource group " + $rg),
                work_notes: $notes,
-               assignment_group: "87d8f3fcc33c57906aff75dc0501317b",
+               assignment_group: "d22423f23bf05fd0f0ec7164c3e45a79",
                u_cloud_provider: $provider,
                u_cloud_project_id: $project,
                u_cloud_resource_group: $rg
