@@ -14,6 +14,8 @@ jobs:
       cr_payload: ${{ steps.payload.outputs.cr_payload }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Read cloud target
         id: target
@@ -31,8 +33,38 @@ jobs:
           echo "resource_group=$RG" >> "$GITHUB_OUTPUT"
 
       - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
       - run: terraform -chdir=infra init
-      - run: terraform -chdir=infra plan -var="release=${GITHUB_REF_NAME}" -no-color | tee plan.txt
+      - run: terraform -chdir=infra plan -var="release=${GITHUB_REF_NAME}" -no-color -out=tfplan | tee plan.txt
+      - run: terraform -chdir=infra show -json tfplan > plan.json
+
+      - name: Collect IaC evidence
+        id: evidence
+        run: |
+          PREV=$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2>/dev/null || echo "")
+          {
+            echo "IaC evidence for $GITHUB_REF_NAME"
+            grep '^Plan:' plan.txt || echo "Plan: no changes"
+            echo ""
+            echo "Resources in plan:"
+            jq -r '.resource_changes[]?
+              | select(.change.actions != ["no-op"] and .change.actions != ["read"])
+              | "  \(.change.actions | join("/")): \(.address)"' plan.json
+            echo ""
+            if [ -n "$PREV" ]; then
+              echo "IaC files changed since $PREV:"
+              git diff --name-status "$PREV" "$GITHUB_SHA" -- infra | sed 's/^/  /'
+            else
+              echo "No previous release tag to compare against."
+            fi
+          } > evidence.txt
+          cat evidence.txt
+          if [ -n "$PREV" ]; then
+            echo "compare=https://github.com/${{ github.repository }}/compare/$PREV...$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "compare=n/a" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Security scan (Checkov)
         run: |
@@ -69,6 +101,7 @@ jobs:
           PROVIDER: ${{ steps.target.outputs.provider }}
           PROJECT: ${{ steps.target.outputs.project_id }}
           RG: ${{ steps.target.outputs.resource_group }}
+          COMPARE: ${{ steps.evidence.outputs.compare }}
         run: |
           SUMMARY=$(grep '^Plan:' plan.txt || echo "Plan: no changes")
           PR=$(gh api repos/${{ github.repository }}/commits/${{ github.sha }}/pulls --jq '.[0] // {}')
@@ -83,6 +116,7 @@ jobs:
             --arg tag "$GITHUB_REF_NAME" --arg summary "$SUMMARY" \
             --arg approvers "$APPROVERS" --argjson pr "$PR" \
             --arg provider "$PROVIDER" --arg project "$PROJECT" --arg rg "$RG" \
+            --arg compare "$COMPARE" --rawfile notes evidence.txt \
             '{setCloseCode:"true", autoCloseChange:true, attributes:{
                short_description: ("Production release " + $tag),
                description: ("Terraform " + $summary
@@ -91,7 +125,9 @@ jobs:
                  + "\nApproved by: " + $approvers
                  + "\nSource branch: " + ($pr.head.ref // "n/a")
                  + "\nPR link: " + ($pr.html_url // "n/a")
+                 + "\nIaC diff: " + $compare
                  + "\nCloud target: " + $provider + " / project " + $project + " / resource group " + $rg),
+               work_notes: $notes,
                assignment_group: "87d8f3fcc33c57906aff75dc0501317b",
                u_cloud_provider: $provider,
                u_cloud_project_id: $project,
