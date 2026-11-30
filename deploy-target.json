@@ -1,0 +1,5 @@
+{
+  "cloud_provider": "azure",
+  "project_id": "00000000-0000-0000-0000-0000000c0c01",
+  "resource_group": "rg-cc-order-prod-eus2"
+}
